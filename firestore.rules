@@ -1,35 +1,57 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allow read, create, update, and delete access to drinks collection
+    // The app signs in with two shared accounts: julien (admin) and guest.
+    // Matching exact emails means any other Firebase account gets no access.
+    // The print backend uses the Admin SDK, which bypasses these rules.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'julien@pourpal.com';
+    }
+
+    function isStaff() {
+      return isAdmin()
+        || (request.auth != null
+            && request.auth.token.email == 'guest@pourpal.com');
+    }
+
+    // Menu: anyone can read, only the admin can change it
     match /drinks/{drinkId} {
       allow read: if true;
-      allow create: if true; // Allow creating drinks (for manager/bartender)
-      allow update: if true; // Allow updating drinks (e.g., availability status)
-      allow delete: if true; // Allow deleting drinks (for manager/bartender)
+      allow write: if isAdmin();
     }
-    
-    // Allow read and write access to orders collection
-    match /orders/{orderId} {
-      allow read: if true; // Allow reading orders for bartender view
-      allow create: if true; // Allow creating orders from client
-      allow update: if true; // Allow updating orders (for admin to reject, backend to mark as done)
-      allow delete: if false; // Prevent deletion of orders
-    }
-    
-    // Allow read and write access to settings collection
-    match /settings/{settingId} {
-      allow read: if true; // Allow reading settings (e.g., bar status)
-      allow create, update: if true; // Allow updating settings (for admin)
-      allow delete: if false; // Prevent deletion of settings
-    }
-    
-    // Allow read and write access to ingredients collection
+
     match /ingredients/{ingredientId} {
-      allow read: if true; // Allow reading ingredients
-      allow create, update: if true; // Allow creating/updating ingredients (for admin)
-      allow delete: if false; // Prevent deletion of ingredients
+      allow read: if true;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Orders contain client names, so reading requires a login
+    match /orders/{orderId} {
+      allow read: if isStaff();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(
+             ['drink', 'clientName', 'employeeId', 'timestamp', 'status', 'uid'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.drink is string
+        && request.resource.data.drink.size() > 0
+        && request.resource.data.drink.size() <= 100
+        && request.resource.data.clientName is string
+        && request.resource.data.clientName.size() <= 100;
+      // The app only ever rejects orders; the backend marks them done
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'rejected';
+      allow delete: if false;
+    }
+
+    // Bar open/closed status
+    match /settings/{settingId} {
+      allow read: if true;
+      allow create, update: if isAdmin();
+      allow delete: if false;
     }
   }
 }
-
